@@ -73,6 +73,7 @@ def activate_booster(initial_button):
 app = CTk()
 app.geometry("500x400")
 app.title("Lemon Client") # Set the title of the window
+app.iconbitmap("lemon.ico")
 app._set_appearance_mode("red")
 
 # cps per second booster slider

@@ -1,3 +1,6 @@
 pynput>=1.7.6
 customtkinter>=5.2.0
 pyinstaller>=6.0.0
+pillow==10.1.0
+setuptools==68.2.2
+darkdetect==0.8.0
