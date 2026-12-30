@@ -2,7 +2,7 @@ import unittest
 
 from pynput.keyboard import Key, KeyCode
 
-from hotkey import Hotkey, HotkeyListener
+from lemon_client.hotkey import Hotkey, HotkeyListener
 
 K = KeyCode.from_vk(0x4B)
 

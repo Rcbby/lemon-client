@@ -3,10 +3,10 @@ import os
 import tempfile
 import unittest
 
-import settings
-from click_booster import MODE_HOLD
-from hotkey import Hotkey
-from settings import Settings
+from lemon_client import settings
+from lemon_client.click_booster import MODE_HOLD
+from lemon_client.hotkey import Hotkey
+from lemon_client.settings import Settings
 
 
 class SettingsTests(unittest.TestCase):

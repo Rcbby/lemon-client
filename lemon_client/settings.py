@@ -3,8 +3,8 @@ import json
 import os
 from dataclasses import dataclass
 
-from click_booster import MODE_BURST, MODES
-from hotkey import DEFAULT_HOTKEY, MODIFIER_LABELS, Hotkey
+from .click_booster import MODE_BURST, MODES
+from .hotkey import DEFAULT_HOTKEY, MODIFIER_LABELS, Hotkey
 
 SETTINGS_PATH = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")),
                              "LemonClient", "settings.json")

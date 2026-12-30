@@ -4,19 +4,19 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-Lemon Client is a Windows desktop autoclicker ("click booster"): a CustomTkinter GUI and `pynput` global mouse listener in `autoclicker.py`, with the click logic in `click_booster.py`, the global hotkey in `hotkey.py`, saved settings in `settings.py` and all direct Windows API calls in `windows.py`. It is packaged as a single exe with PyInstaller.
+Lemon Client is a Windows desktop autoclicker ("click booster"): a CustomTkinter GUI and `pynput` global mouse listener in `lemon_client/app.py`, with the click logic in `click_booster.py`, the global hotkey in `hotkey.py`, saved settings in `settings.py` and all direct Windows API calls in `windows.py` (all in the `lemon_client` package; `main.py` only starts it). It is packaged as a single exe with PyInstaller.
 
 ## Commands
 
 ```powershell
 pip install -r requirements.txt
-python autoclicker.py   # run the app
+python main.py          # run the app
 python build.py         # build dist/LemonClient.exe (run from the repo root)
 python -m unittest      # run all tests (no real clicks are sent)
-python -m unittest test_click_booster.TriggerTests.test_slow_clicks_do_not_boost   # single test
+python -m unittest tests.test_click_booster.TriggerTests.test_slow_clicks_do_not_boost   # single test
 ```
 
-There is no linter config. `test_autoclicker.py` briefly opens the real window, so it needs a desktop session.
+There is no linter config. `tests/test_app.py` briefly opens the real window, so it needs a desktop session.
 
 ## Architecture
 
@@ -35,6 +35,7 @@ There is no linter config. `test_autoclicker.py` briefly opens the real window, 
 - Only one copy can run (`claim_single_instance`); a second start brings the open window to the front.
 - `on_mouse` skips presses on the app's own window. Without that, hold mode auto-clicks the on/off switch.
 - Don't hold the booster's lock while sending a click: Windows may be waiting for the listener thread, which can be waiting for that lock.
-- **Icon:** `build.py` bundles `lemon.ico` into the exe, and `resource_path()` in `autoclicker.py` finds it both from source and in the exe. Load any new bundled file the same way and add it to `build.py` with `--add-data`.
+- **Icon:** `build.py` bundles `assets/lemon.ico` into the exe, and `resource_path()` in `app.py` finds it both from source and in the exe. Load any new bundled file the same way and add it to `build.py` with `--add-data`.
+- The version is `__version__` in `lemon_client/__init__.py`.
 - Bundled libraries and their licences are listed in `THIRD_PARTY_NOTICES.md`. Update it and `licenses/` when dependencies change.
 - `LemonClient.spec` is generated and gitignored. Change build options in `build.py`, not in the spec.

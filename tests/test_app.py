@@ -10,9 +10,9 @@ from unittest import mock
 from pynput.keyboard import Key
 from pynput.mouse import Button
 
-import windows
-from click_booster import HOLD_DELAY, MODE_BURST, MODE_HOLD
-from autoclicker import DEFAULT_CPS, MAX_CPS, MIN_CPS, LemonClient
+from lemon_client import windows
+from lemon_client.click_booster import HOLD_DELAY, MODE_BURST, MODE_HOLD
+from lemon_client.app import DEFAULT_CPS, MAX_CPS, MIN_CPS, LemonClient
 
 
 class GuiTestCase(unittest.TestCase):
@@ -131,7 +131,7 @@ class WindowsTests(GuiTestCase):
         self.app.listener = mock.Mock()
         self.app.booster.on_click(0, 0, Button.left, True, False)
         for blocked, expected in ((False, Button.left), (True, None)):
-            with mock.patch("windows.input_blocked", return_value=blocked):
+            with mock.patch("lemon_client.windows.input_blocked", return_value=blocked):
                 self.app.stop_if_input_blocked()
             self.assertEqual(self.app.booster._active_button(), expected)
 

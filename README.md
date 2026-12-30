@@ -61,10 +61,22 @@ You need Windows and Python 3.13.
 
 ```powershell
 pip install -r requirements.txt
-python autoclicker.py
+python main.py
 ```
 
 Run the tests with `python -m unittest`. They open the window briefly but never click your mouse.
+
+## Project structure
+
+| Path | Contents |
+|---|---|
+| `main.py` | Starts the app |
+| `lemon_client/` | The app: window, click logic, hotkey, settings and Windows calls |
+| `tests/` | Automated tests |
+| `assets/` | Icon |
+| `docs/` | README screenshot |
+| `licenses/` | Licences of the bundled libraries |
+| `build.py` | Builds the exe |
 
 ## Build the exe
 

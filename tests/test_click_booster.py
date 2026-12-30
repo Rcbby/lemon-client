@@ -5,7 +5,7 @@ import unittest
 
 from pynput.mouse import Button, Listener
 
-from click_booster import BOOST_DURATION, HOLD_DELAY, MODE_HOLD, ClickBooster
+from lemon_client.click_booster import BOOST_DURATION, HOLD_DELAY, MODE_HOLD, ClickBooster
 
 LEFT, RIGHT = Button.left, Button.right
 

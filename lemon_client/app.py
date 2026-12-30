@@ -5,13 +5,11 @@ from queue import Empty, SimpleQueue
 import customtkinter as ctk
 from pynput.mouse import Controller, Listener
 
-import settings
-import windows
-from click_booster import MODE_BURST, MODE_HOLD, ClickBooster
-from hotkey import HotkeyListener
-from settings import DEFAULT_CPS, MAX_CPS, MIN_CPS, SETTINGS_PATH, Settings
+from . import __version__, settings, windows
+from .click_booster import MODE_BURST, MODE_HOLD, ClickBooster
+from .hotkey import HotkeyListener
+from .settings import DEFAULT_CPS, MAX_CPS, MIN_CPS, SETTINGS_PATH, Settings
 
-__version__ = "1.0.0"
 TITLE = "Lemon Client"
 
 BACKGROUND = "#17181a"
@@ -33,8 +31,8 @@ MODE_HINTS = {
 
 
 def resource_path(name):
-    # PyInstaller unpacks bundled files to sys._MEIPASS; from source, use this file's folder
-    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    # PyInstaller unpacks bundled files to sys._MEIPASS; from source, use the project folder
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     return os.path.join(base, name)
 
 
@@ -57,7 +55,7 @@ class LemonClient(ctk.CTk):
             hotkey=saved.hotkey)
 
         self.title(TITLE)
-        self.iconbitmap(resource_path("lemon.ico"))
+        self.iconbitmap(resource_path("assets/lemon.ico"))
         self.resizable(False, False)
         self.build_widgets()
         self.set_cps(saved.cps)
@@ -276,7 +274,3 @@ def main():
         return
     ctk.set_appearance_mode("dark")
     LemonClient(settings_path=SETTINGS_PATH).mainloop()
-
-
-if __name__ == "__main__":
-    main()
