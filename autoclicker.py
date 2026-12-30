@@ -1,17 +1,18 @@
 import os
 import sys
+from queue import Empty, SimpleQueue
 
 import customtkinter as ctk
-from pynput import keyboard
 from pynput.mouse import Controller, Listener
 
-import hotkey
+import settings
+import windows
 from click_booster import MODE_BURST, MODE_HOLD, ClickBooster
+from hotkey import HotkeyListener
+from settings import DEFAULT_CPS, MAX_CPS, MIN_CPS, SETTINGS_PATH, Settings
 
 __version__ = "1.0.0"
-
-MIN_CPS, MAX_CPS, DEFAULT_CPS = 1, 100, 20
-DEFAULT_HOTKEY = "F6"
+TITLE = "Lemon Client"
 
 BACKGROUND = "#17181a"
 CARD = "#222427"
@@ -21,12 +22,12 @@ TEXT = "#f2f2f0"
 MUTED = "#9da1a6"
 ACCENT = "#f5d021"
 ACCENT_HOVER = "#ffe04a"
-DANGER = "#d9534f"
+ON_ACCENT = "#17181a"  # text on yellow
 FONT = "Segoe UI"
 
-MODE_LABELS = {"Burst": MODE_BURST, "Hold": MODE_HOLD}
+MODE_LABELS = {MODE_BURST: "Burst", MODE_HOLD: "Hold"}
 MODE_HINTS = {
-    MODE_BURST: "4 fast clicks start it; stops when you stop",
+    MODE_BURST: "click 4 times fast; stops when you stop",
     MODE_HOLD: "hold the mouse button to keep clicking",
 }
 
@@ -38,22 +39,41 @@ def resource_path(name):
 
 
 class LemonClient(ctk.CTk):
-    def __init__(self, start_hotkey=True):
+    def __init__(self, settings_path=None, start_hotkey=True):
+        """Without a settings_path nothing is loaded or saved."""
         super().__init__(fg_color=BACKGROUND)
+        self.settings_path = settings_path
+        self.save_timer = None
+        saved = settings.load(settings_path) if settings_path else Settings()
         self.mouse = Controller()
-        self.booster = ClickBooster(self.simulate_click, cps=DEFAULT_CPS, mode=MODE_BURST)
+        self.booster = ClickBooster(self.simulate_click, cps=saved.cps, mode=saved.mode)
         self.listener = None
-        self._hotkeys = None
-        self._start_hotkey = start_hotkey  # tests turn off the real keyboard hook
-        self.hotkey = DEFAULT_HOTKEY
+        # Both callbacks run inside the keyboard hook. Never call Tk there, not even after():
+        # it waits for the Tk thread, and Windows drops key events when a hook is slow.
+        self.hotkey_events = SimpleQueue()
+        self.hotkeys = HotkeyListener(
+            on_trigger=lambda: self.hotkey_events.put(self.switch.toggle),
+            on_captured=lambda hotkey: self.hotkey_events.put(self.on_hotkey_chosen),
+            hotkey=saved.hotkey)
 
-        self.title(f"Lemon Client {__version__}")
+        self.title(TITLE)
         self.iconbitmap(resource_path("lemon.ico"))
         self.resizable(False, False)
         self.build_widgets()
-        self.set_cps(DEFAULT_CPS)
-        self.apply_hotkey()
+        self.set_cps(saved.cps)
+        self.set_mode(saved.mode)
+        self.show_hotkey()
         self.protocol("WM_DELETE_WINDOW", self.on_close)
+        self.bind("<FocusOut>", self.cancel_capture)
+        self.update_idletasks()
+        self.hwnd = windows.root_window(self.winfo_id())
+        hidden = windows.hide_from_capture(self.hwnd)
+        self.footer.configure(text=f"v{__version__}  ·  " + (
+            "Hidden from screen sharing" if hidden else "Visible in screen sharing"))
+        if start_hotkey:  # tests leave the real keyboard hook off
+            self.hotkeys.start()
+            self.poll_hotkey_events()
+            self.watch_input_blocked()
 
     def build_widgets(self):
         card = ctk.CTkFrame(self, fg_color=CARD, corner_radius=10)
@@ -96,14 +116,15 @@ class LemonClient(ctk.CTk):
         # Mode row
         ctk.CTkLabel(card, text="Mode", font=(FONT, 13), text_color=TEXT).grid(
             row=6, column=0, sticky="w", padx=(16, 0))
-        self.mode_button = ctk.CTkSegmentedButton(
-            card, values=list(MODE_LABELS), command=self.on_mode,
-            fg_color=CONTROL, selected_color=ACCENT, selected_hover_color=ACCENT_HOVER,
-            unselected_color=CONTROL, unselected_hover_color=CONTROL_HOVER,
-            text_color=TEXT)
-        self.mode_button.set("Burst")
-        self.mode_button.grid(row=6, column=1, sticky="e", padx=(0, 16))
-        self.mode_hint = ctk.CTkLabel(card, text=MODE_HINTS[MODE_BURST], font=(FONT, 11),
+        modes = ctk.CTkFrame(card, fg_color=CONTROL, corner_radius=6)
+        modes.grid(row=6, column=1, sticky="e", padx=(0, 16))
+        self.mode_buttons = {}
+        for mode, label in MODE_LABELS.items():
+            button = ctk.CTkButton(modes, text=label, width=54, height=24, corner_radius=5,
+                                   font=(FONT, 13), command=lambda mode=mode: self.set_mode(mode))
+            button.pack(side="left", padx=2, pady=2)
+            self.mode_buttons[mode] = button
+        self.mode_hint = ctk.CTkLabel(card, text="", font=(FONT, 11),
                                       text_color=MUTED)
         self.mode_hint.grid(row=7, column=0, columnspan=2, sticky="w", padx=16, pady=(2, 0))
 
@@ -112,14 +133,17 @@ class LemonClient(ctk.CTk):
         # Hotkey row
         ctk.CTkLabel(card, text="Toggle hotkey", font=(FONT, 13), text_color=TEXT).grid(
             row=9, column=0, sticky="w", padx=(16, 0))
-        self.hotkey_entry = ctk.CTkEntry(card, width=110, justify="center", font=(FONT, 13),
-                                         fg_color=CONTROL, border_color=CONTROL, text_color=TEXT)
-        self.hotkey_entry.insert(0, self.hotkey)
-        self.hotkey_entry.bind("<KeyRelease>", self.on_hotkey_change)
-        self.hotkey_entry.grid(row=9, column=1, sticky="e", padx=(0, 16))
-        self.hotkey_hint = ctk.CTkLabel(card, text="e.g. F6, ctrl+shift+k", font=(FONT, 11),
+        self.hotkey_button = ctk.CTkButton(card, width=120, height=28, corner_radius=6,
+                                           font=(FONT, 13), fg_color=CONTROL,
+                                           hover_color=CONTROL_HOVER, border_width=1,
+                                           command=self.toggle_capture)
+        self.hotkey_button.grid(row=9, column=1, sticky="e", padx=(0, 16))
+        self.hotkey_hint = ctk.CTkLabel(card, text="", font=(FONT, 11),
                                         text_color=MUTED)
-        self.hotkey_hint.grid(row=10, column=0, columnspan=2, sticky="w", padx=16, pady=(2, 16))
+        self.hotkey_hint.grid(row=10, column=0, columnspan=2, sticky="w", padx=16, pady=(2, 14))
+
+        self.footer = ctk.CTkLabel(self, text="", font=(FONT, 11), text_color=MUTED, height=16)
+        self.footer.pack(pady=(0, 10))
 
     def _divider(self, card, row):
         ctk.CTkFrame(card, height=1, fg_color=CONTROL).grid(
@@ -136,44 +160,80 @@ class LemonClient(ctk.CTk):
         self.booster.cps = cps
         self.slider.set(cps)
         self.cps_label.configure(text=str(cps))
+        self.save_soon()
 
-    def on_mode(self, label):
+    def set_mode(self, mode):
         """Switch click mode; end any boost that was running under the old mode."""
         self.booster.stop()
-        mode = MODE_LABELS[label]
         self.booster.mode = mode
+        for name, button in self.mode_buttons.items():
+            chosen = name == mode
+            button.configure(fg_color=ACCENT if chosen else CONTROL,
+                             hover_color=ACCENT_HOVER if chosen else CONTROL_HOVER,
+                             text_color=ON_ACCENT if chosen else TEXT)
         self.mode_hint.configure(text=MODE_HINTS[mode])
+        self.save_soon()
 
-    def on_hotkey_change(self, event=None):
-        """Validate the typed hotkey; apply it when valid, flag it red when not."""
-        text = self.hotkey_entry.get()
-        if not hotkey.is_valid(text):
-            self.hotkey_entry.configure(border_color=DANGER)
-            self.hotkey_hint.configure(text="not a valid hotkey", text_color=DANGER)
+    def save_soon(self):
+        """Save once changes settle, so dragging the slider doesn't write every step."""
+        if self.settings_path:
+            if self.save_timer is not None:
+                self.after_cancel(self.save_timer)
+            self.save_timer = self.after(500, self.save)
+
+    def save(self):
+        self.save_timer = None
+        if self.settings_path:
+            settings.save(self.settings_path, Settings(
+                self.booster.cps, self.booster.mode, self.hotkeys.hotkey))
+
+    def watch_input_blocked(self):
+        self.stop_if_input_blocked()
+        self.after(100, self.watch_input_blocked)
+
+    def stop_if_input_blocked(self):
+        """End a boost on the lock screen or an admin prompt: the release would go unseen."""
+        if self.listener is not None and windows.input_blocked():
+            self.booster.stop()
+
+    def poll_hotkey_events(self):
+        self.handle_hotkey_events()
+        self.after(20, self.poll_hotkey_events)
+
+    def handle_hotkey_events(self):
+        while True:
+            try:
+                action = self.hotkey_events.get_nowait()
+            except Empty:
+                return
+            action()
+
+    def toggle_capture(self):
+        """Wait for the user to press the new hotkey, or give up waiting."""
+        if self.hotkeys.capturing:
+            self.cancel_capture()
             return
-        self.hotkey_entry.configure(border_color=CONTROL)
-        self.hotkey_hint.configure(text=f"press {hotkey.display(text)} anywhere to toggle",
-                                   text_color=MUTED)
-        self.hotkey = text
-        self.apply_hotkey()
+        self.hotkeys.capture()
+        self.hotkey_button.configure(text="Press a key…", text_color=ACCENT, border_color=ACCENT)
+        self.hotkey_hint.configure(text="Esc to cancel")
 
-    def apply_hotkey(self):
-        """(Re)start the global hotkey listener for the current hotkey."""
-        if self._hotkeys is not None:
-            self._hotkeys.stop()
-            self._hotkeys = None
-        if not self._start_hotkey or not hotkey.is_valid(self.hotkey):
-            return
-        self._hotkeys = keyboard.GlobalHotKeys({hotkey.to_pynput(self.hotkey): self._on_hotkey})
-        self._hotkeys.start()
+    def cancel_capture(self, event=None):
+        if self.hotkeys.capturing:
+            self.hotkeys.cancel()
+            self.show_hotkey()
 
-    def _on_hotkey(self):
-        # Runs on pynput's thread; bounce the toggle onto the Tk thread
-        self.after(0, self.switch.toggle)
+    def on_hotkey_chosen(self):
+        self.show_hotkey()
+        self.save_soon()
+
+    def show_hotkey(self):
+        self.hotkey_button.configure(text=self.hotkeys.hotkey.label, text_color=TEXT,
+                                     border_color=CONTROL)
+        self.hotkey_hint.configure(text="click, then press the key you want")
 
     def on_switch(self):
         if self.switch.get():
-            self.listener = Listener(on_click=self.booster.on_click)
+            self.listener = Listener(on_click=self.on_mouse)
             self.listener.start()
             self.status.configure(text="On", text_color=ACCENT)
         else:
@@ -183,6 +243,17 @@ class LemonClient(ctk.CTk):
             self.booster.stop()
             self.status.configure(text="Off", text_color=MUTED)
 
+    def on_mouse(self, x, y, button, pressed, injected):
+        """Mouse listener callback, on pynput's thread."""
+        # Boosting presses on our own window would flip the switch right back.
+        # Releases always go through, so a hold that ends here still ends.
+        if pressed and not injected and self.is_own_window(x, y):
+            return
+        self.booster.on_click(x, y, button, pressed, injected)
+
+    def is_own_window(self, x, y):
+        return windows.window_at(x, y) == self.hwnd
+
     def simulate_click(self, button):
         # Restore the position in case the click event changes it
         pos = self.mouse.position
@@ -190,14 +261,22 @@ class LemonClient(ctk.CTk):
         self.mouse.position = pos
 
     def on_close(self):
+        self.save()
         if self.listener is not None:
             self.listener.stop()
-        if self._hotkeys is not None:
-            self._hotkeys.stop()
+        self.hotkeys.stop()
         self.booster.stop()
         self.destroy()
 
 
-if __name__ == "__main__":
+def main():
+    instance = windows.claim_single_instance("LemonClient")
+    if instance is None:
+        windows.show_window(TITLE)
+        return
     ctk.set_appearance_mode("dark")
-    LemonClient().mainloop()
+    LemonClient(settings_path=SETTINGS_PATH).mainloop()
+
+
+if __name__ == "__main__":
+    main()

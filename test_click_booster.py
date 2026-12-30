@@ -5,7 +5,7 @@ import unittest
 
 from pynput.mouse import Button, Listener
 
-from click_booster import BOOST_DURATION, MODE_HOLD, ClickBooster
+from click_booster import BOOST_DURATION, HOLD_DELAY, MODE_HOLD, ClickBooster
 
 LEFT, RIGHT = Button.left, Button.right
 
@@ -107,49 +107,56 @@ class HoldModeTests(unittest.TestCase):
         self.booster = ClickBooster(lambda button: None, mode=MODE_HOLD, clock=lambda: self.now)
         self.addCleanup(self.booster.stop)
 
-    def test_single_press_boosts_at_once(self):
+    def hold(self, button=LEFT, injected=False):
+        down(self.booster, button, injected)
+        self.now += HOLD_DELAY
+
+    def test_boost_starts_after_the_delay(self):
         for button in (LEFT, RIGHT):
             with self.subTest(button=button):
                 down(self.booster, button)
+                self.now += HOLD_DELAY / 2
+                self.assertIsNone(self.booster.active_button())
+                self.now += HOLD_DELAY
                 self.assertEqual(self.booster.active_button(), button)
                 up(self.booster, button)
 
     def test_release_stops_boost(self):
-        down(self.booster, LEFT)
+        self.hold(LEFT)
         up(self.booster, LEFT)
         self.assertIsNone(self.booster.active_button())
 
     def test_boost_does_not_expire_while_held(self):
-        down(self.booster, LEFT)
+        self.hold(LEFT)
         self.now += 100.0
         self.assertEqual(self.booster.active_button(), LEFT)
 
     def test_injected_press_does_not_boost(self):
-        down(self.booster, LEFT, injected=True)
+        self.hold(LEFT, injected=True)
         self.assertIsNone(self.booster.active_button())
 
     def test_injected_release_does_not_stop(self):
         # The booster's own simulated release must not end a real hold
-        down(self.booster, LEFT)
+        self.hold(LEFT)
         up(self.booster, LEFT, injected=True)
         self.assertEqual(self.booster.active_button(), LEFT)
 
     def test_release_of_other_button_does_not_stop(self):
-        down(self.booster, LEFT)
+        self.hold(LEFT)
         up(self.booster, RIGHT)
         self.assertEqual(self.booster.active_button(), LEFT)
 
     def test_pressing_other_button_switches_boost(self):
-        down(self.booster, LEFT)
-        down(self.booster, RIGHT)
+        self.hold(LEFT)
+        self.hold(RIGHT)
         self.assertEqual(self.booster.active_button(), RIGHT)
 
     def test_middle_button_is_ignored(self):
-        down(self.booster, Button.middle)
+        self.hold(Button.middle)
         self.assertIsNone(self.booster.active_button())
 
     def test_stop_ends_hold(self):
-        down(self.booster, LEFT)
+        self.hold(LEFT)
         self.booster.stop()
         self.assertIsNone(self.booster.active_button())
 
@@ -243,16 +250,34 @@ class HoldWorkerTests(unittest.TestCase):
         time.sleep(0.3)
         self.assertEqual(len(self.clicks), count)  # nothing after release
 
-    def test_rate_is_near_cps_but_jittered(self):
-        self.booster.cps = 30
+    def test_rate_varies_from_second_to_second(self):
+        # Simulated time: 300 seconds of holding at 20 cps
+        now = 0.0
+        booster = ClickBooster(None, cps=20, mode=MODE_HOLD, clock=lambda: now)
+        per_second = [0] * 300
+        while now < 300:
+            per_second[int(now)] += 1
+            now += booster._next_gap()
+        in_range = sum(17 <= n <= 22 for n in per_second)
+        self.assertGreater(in_range, 285)
+        for n in (18, 19, 20, 21):
+            self.assertGreater(per_second.count(n), 15)
+
+    def test_quick_clicks_get_no_extra_clicks(self):
+        for _ in range(5):
+            down(self.booster, LEFT)
+            time.sleep(0.08)
+            up(self.booster, LEFT)
+            time.sleep(0.05)
+        time.sleep(HOLD_DELAY)
+        self.assertEqual(self.clicks, [])
+
+    def test_real_rate_stays_near_cps(self):
+        self.booster.cps = 20
         down(self.booster, LEFT)
-        self.assertTrue(self.first_click.wait(2))
-        time.sleep(1.0)
+        time.sleep(HOLD_DELAY + 2.0)
         up(self.booster, LEFT)
-        times = [t for _, t in self.clicks]
-        self.assertAlmostEqual(len(times), 30, delta=6)  # ~24-36 in a second
-        gaps = [b - a for a, b in zip(times, times[1:])]
-        self.assertGreater(len(set(round(g, 4) for g in gaps)), 1)  # not perfectly even
+        self.assertTrue(17 <= len(self.clicks) / 2 <= 22.5, len(self.clicks))
 
 
 class ListenerTests(unittest.TestCase):
