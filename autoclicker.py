@@ -1,121 +1,110 @@
-import random
-import threading
-import time
-from collections import deque
+import os
+import sys
 
-from pynput.mouse import Listener, Controller, Button
+import customtkinter as ctk
+from pynput.mouse import Controller, Listener
 
-from customtkinter import *
+from click_booster import ClickBooster
 
-# Auto Clicker Logic down here
-# Initialize mouse controller and global state
-mouse_controller = Controller()
-click_times = deque(maxlen=4)
-click_times_lock = threading.Lock()  # Protects the click_times deque
+MIN_CPS, MAX_CPS, DEFAULT_CPS = 1, 100, 20
 
-# Use a threading.Event for booster status (thread‑safe)
-booster_active = threading.Event()
+BACKGROUND = "#17181a"
+CARD = "#222427"
+CONTROL = "#34373b"
+CONTROL_HOVER = "#43474c"
+TEXT = "#f2f2f0"
+MUTED = "#9da1a6"
+ACCENT = "#f5d021"
+ACCENT_HOVER = "#ffe04a"
+FONT = "Segoe UI"
 
-# Global listener variable to control the mouse listener
-global_listener = None
 
-global_cps = 20
+def resource_path(name):
+    # PyInstaller unpacks bundled files to sys._MEIPASS; from source, use this file's folder
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, name)
 
-# Slider Event hanlder
-def slider_event(value):
-    global global_cps # declare global variable
-    global_cps = int(float(value))
-    cps_label.configure(text=f"CPS: {global_cps}")
 
-def on_click(x, y, button, pressed):
-    if pressed and button in (Button.left, Button.right):
-        now = time.time()
-        with click_times_lock:
-            click_times.append(now)
-            # Check if 4 clicks occurred within 1 second
-            if len(click_times) <= 7 and (click_times[-1] - click_times[0] <= 1.0):
-                # Only start if a booster isn’t already running
-                if not booster_active.is_set():
-                    click_times.clear()  # Clear stored clicks to prevent an immediate retrigger
-                    booster_active.set()
-                    # Pass the button that triggered the boost to the booster thread
-                    threading.Thread(target=activate_booster, args=(button,), daemon=True).start()
-    # Always return True so the listener continues to work
-    return True
+class LemonClient(ctk.CTk):
+    def __init__(self):
+        super().__init__(fg_color=BACKGROUND)
+        self.mouse = Controller()
+        self.booster = ClickBooster(self.simulate_click, cps=DEFAULT_CPS)
+        self.listener = None
 
-def activate_booster(initial_button):
-    """
-    For 5 seconds, simulate extra clicks without changing the mouse’s apparent position.
-    The booster alternates between left and right clicks.
-    """
-    end_time = time.time() + 0.1  # Booster runs for 5 seconds
+        self.title("Lemon Client")
+        self.iconbitmap(resource_path("lemon.ico"))
+        self.resizable(False, False)
+        self.build_widgets()
+        self.set_cps(DEFAULT_CPS)
 
-    internal_cps = global_cps
+    def build_widgets(self):
+        card = ctk.CTkFrame(self, fg_color=CARD, corner_radius=10)
+        card.pack(padx=12, pady=12)
+        card.grid_columnconfigure(0, weight=1)
 
-    current_button = initial_button
-    while time.time() < end_time:
-        # Save the current position so that any click doesn’t alter it
-        pos = mouse_controller.position
+        # On/off row
+        ctk.CTkLabel(card, text="Autoclicker", font=(FONT, 15, "bold"), text_color=TEXT,
+                     height=22).grid(row=0, column=0, sticky="w", padx=(16, 0), pady=(14, 0))
+        self.status = ctk.CTkLabel(card, text="Off", font=(FONT, 12), text_color=MUTED, height=18)
+        self.status.grid(row=1, column=0, sticky="w", padx=(16, 0))
+        self.switch = ctk.CTkSwitch(card, text="", width=44, command=self.on_switch,
+                                    fg_color=CONTROL, progress_color=ACCENT,
+                                    button_color=TEXT, button_hover_color="white")
+        self.switch.grid(row=0, column=1, rowspan=2, sticky="e", padx=(0, 16), pady=(14, 0))
 
-        # Perform the click (this sends an OS-level click event)
-        mouse_controller.click(current_button)
+        ctk.CTkFrame(card, height=1, fg_color=CONTROL).grid(
+            row=2, column=0, columnspan=2, sticky="ew", padx=16, pady=12)
 
-        # Restore the position in case the click event changes it.
-        # (This is useful if the client application has focus issues.)
-        mouse_controller.position = pos
+        # CPS row
+        ctk.CTkLabel(card, text="Clicks per second", font=(FONT, 13), text_color=TEXT).grid(
+            row=3, column=0, sticky="w", padx=(16, 0))
+        stepper = ctk.CTkFrame(card, fg_color="transparent")
+        stepper.grid(row=3, column=1, sticky="e", padx=(0, 16))
+        self.minus = self.step_button(stepper, "−", -1)
+        self.minus.pack(side="left")
+        self.cps_label = ctk.CTkLabel(stepper, width=40, font=(FONT, 15, "bold"), text_color=ACCENT)
+        self.cps_label.pack(side="left")
+        self.plus = self.step_button(stepper, "+", 1)
+        self.plus.pack(side="left")
 
-        # Wait a bit before the next click.
-        # The sleep duration is randomized so the booster runs roughly at 16-19 clicks/sec.
-        time.sleep(1 / random.uniform(internal_cps + 2, internal_cps + 5))
-    booster_active.clear()
+        # One step per whole number
+        self.slider = ctk.CTkSlider(card, from_=MIN_CPS, to=MAX_CPS,
+                                    number_of_steps=MAX_CPS - MIN_CPS, command=self.set_cps,
+                                    width=268, height=16, fg_color=CONTROL, progress_color=ACCENT,
+                                    button_color=ACCENT, button_hover_color=ACCENT_HOVER)
+        self.slider.grid(row=4, column=0, columnspan=2, padx=12, pady=(10, 16))
 
-# Python GUI with Tkinter
-app = CTk()
-app.geometry("500x400")
-app.title("Lemon Client") # Set the title of the window
-app.iconbitmap("lemon.ico")
-app._set_appearance_mode("red")
+    def step_button(self, parent, text, step):
+        return ctk.CTkButton(parent, text=text, width=26, height=26, corner_radius=6,
+                             font=(FONT, 15), fg_color=CONTROL, hover_color=CONTROL_HOVER,
+                             text_color=TEXT, command=lambda: self.set_cps(self.booster.cps + step))
 
-# cps per second booster slider
-slider = CTkSlider(app,
-                    from_=1,
-                    to=100,
-                    command=slider_event,
-                    progress_color="yellow",
-                    button_color="white",
-                    hover="#4a4d50")
-slider.configure(number_of_steps=100)
-slider.place(relx=0.5, rely=0.3, anchor=CENTER)
+    def set_cps(self, value):
+        """Keep booster, slider and label on the same whole number."""
+        cps = max(MIN_CPS, min(MAX_CPS, round(value)))
+        self.booster.cps = cps
+        self.slider.set(cps)
+        self.cps_label.configure(text=str(cps))
 
-# CPS Label
-cps_label = CTkLabel(app, text=f"CPS: {global_cps}", font=("Arial", 16), text_color="yellow")
-cps_label.place(relx=0.5, rely=0.4, anchor=CENTER)
+    def on_switch(self):
+        if self.switch.get():
+            self.listener = Listener(on_click=self.booster.on_click)
+            self.listener.start()
+            self.status.configure(text="On", text_color=ACCENT)
+        else:
+            self.listener.stop()
+            self.listener = None
+            self.booster.stop()
+            self.status.configure(text="Off", text_color=MUTED)
 
-# Title
-title = CTkLabel(app, text="Lémøn Client", font=("Arial", 24), text_color="yellow")
-title.place(relx=0.5, rely=0.1, anchor=CENTER)
+    def simulate_click(self, button):
+        # Restore the position in case the click event changes it
+        pos = self.mouse.position
+        self.mouse.click(button)
+        self.mouse.position = pos
 
-# Widget Text for Switch
-switchText = CTkLabel(app, text="Activate Autoclicker", font=("Arial", 16))
-switchText.place(relx=0.4, rely=0.2, anchor=CENTER)
 
-# Switch Event start Listener
-def handle_switch_event():
-    global global_listener
-    if switch_var.get() == "on":
-        if global_listener is None:
-            global_listener = Listener(on_click=on_click)
-            global_listener.start()
-            print("Click booster is running!")
-    else:
-        if global_listener is not None:
-            global_listener.stop()
-            global_listener = None
-            print("Click booster is off!")
-
-switch_var = StringVar(value="off")
-switch = CTkSwitch(app, text="", command=handle_switch_event, variable=switch_var, onvalue="on", offvalue="off", progress_color="yellow")
-switch.place(relx=0.7, rely=0.2, anchor=CENTER)
-
-# Start the GUI
-app.mainloop()
+if __name__ == "__main__":
+    ctk.set_appearance_mode("dark")
+    LemonClient().mainloop()
